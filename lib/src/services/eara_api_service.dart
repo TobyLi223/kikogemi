@@ -12,7 +12,7 @@ import 'proxy_config.dart';
 /// Eara 后端支持的聚合音源标识。
 enum EaraSearchSource {
   asmrOne('asmr-one', 'asmr.one'),
-  japaneseAsmr('jp-asmr', 'Japanese ASMR');
+  japaneseAsmr('jp-asmr', 'Eara');
 
   const EaraSearchSource(this.apiPath, this.label);
 

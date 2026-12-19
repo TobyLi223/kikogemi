@@ -38,6 +38,9 @@ class WorksGridView extends ConsumerWidget {
     this.fillEmptyViewport = true,
     this.physics,
     this.showInlineLoadingIndicator = false,
+    this.itemIdBuilder,
+    this.itemBuilder,
+    this.useDefaultPrefetch = true,
   });
 
   final List<Work> works;
@@ -65,6 +68,15 @@ class WorksGridView extends ConsumerWidget {
   final bool fillEmptyViewport;
   final ScrollPhysics? physics;
   final bool showInlineLoadingIndicator;
+  final Object Function(Work work)? itemIdBuilder;
+  final Widget Function(
+    BuildContext context,
+    Work work,
+    int index,
+    int crossAxisCount,
+    bool isListLayout,
+  )? itemBuilder;
+  final bool useDefaultPrefetch;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -115,13 +127,21 @@ class WorksGridView extends ConsumerWidget {
         pageStorageKey: pageStorageKey,
         sliversBefore: sliversBefore,
         items: works,
-        itemId: (work) => work.id,
-        itemBuilder: (context, work, index) => EnhancedWorkCard(
-          key: ValueKey(work.id),
-          work: work,
-          crossAxisCount: crossAxisCount,
-          isListLayout: layoutType == LayoutType.list,
-        ),
+        itemId: (work) => itemIdBuilder?.call(work) ?? work.id,
+        itemBuilder: (context, work, index) => itemBuilder != null
+            ? itemBuilder!(
+                context,
+                work,
+                index,
+                crossAxisCount,
+                layoutType == LayoutType.list,
+              )
+            : EnhancedWorkCard(
+                key: ValueKey(work.id),
+                work: work,
+                crossAxisCount: crossAxisCount,
+                isListLayout: layoutType == LayoutType.list,
+              ),
         layout: isGrid
             ? VirtualizedCollectionLayout.masonry
             : VirtualizedCollectionLayout.list,
@@ -147,14 +167,16 @@ class WorksGridView extends ConsumerWidget {
         ),
         onRetry: onRetry,
         onPrefetch: (items) {
-          prefetchWorkCovers(
-            context,
-            items,
-            host: auth.$1,
-            token: auth.$2,
-            crossAxisCount: crossAxisCount,
-            isListCard: layoutType == LayoutType.list,
-          );
+          if (useDefaultPrefetch) {
+            prefetchWorkCovers(
+              context,
+              items,
+              host: auth.$1,
+              token: auth.$2,
+              crossAxisCount: crossAxisCount,
+              isListCard: layoutType == LayoutType.list,
+            );
+          }
           onPrefetch?.call(items);
         },
         emptyBuilder: emptyBuilder,

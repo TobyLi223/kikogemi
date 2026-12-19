@@ -117,6 +117,7 @@ class WorksState extends Equatable {
   final DisplayMode displayMode;
   final int subtitleFilter; // 0: 全部, 1: 有字幕
   final int basePageSize; // 用户设置的基础分页大小
+  final String searchKeyword;
   final Map<DisplayMode, WorksModeSnapshot> modeStates;
 
   // 实际使用的分页大小（字幕筛选时翻倍）
@@ -131,6 +132,7 @@ class WorksState extends Equatable {
     this.displayMode = DisplayMode.all, // 默认显示全部作品
     this.subtitleFilter = 0, // 默认显示全部
     this.basePageSize = 40, // 全部模式每页40条
+    this.searchKeyword = '',
     Map<DisplayMode, WorksModeSnapshot>? modeStates,
   }) : modeStates = modeStates ?? _createInitialModeStates();
 
@@ -141,6 +143,7 @@ class WorksState extends Equatable {
     DisplayMode? displayMode,
     int? subtitleFilter,
     int? basePageSize,
+    String? searchKeyword,
     Map<DisplayMode, WorksModeSnapshot>? modeStates,
   }) {
     return WorksState(
@@ -150,6 +153,7 @@ class WorksState extends Equatable {
       displayMode: displayMode ?? this.displayMode,
       subtitleFilter: subtitleFilter ?? this.subtitleFilter,
       basePageSize: basePageSize ?? this.basePageSize,
+      searchKeyword: searchKeyword ?? this.searchKeyword,
       modeStates: modeStates ?? this.modeStates,
     );
   }
@@ -183,6 +187,7 @@ class WorksState extends Equatable {
         displayMode,
         subtitleFilter,
         basePageSize,
+        searchKeyword,
         modeStates,
       ];
 }
@@ -268,20 +273,19 @@ class WorksNotifier extends StateNotifier<WorksState> {
     }
 
     final previousPage = modeState.currentPage;
-    final isAllMode = mode == DisplayMode.all;
-    final page = targetPage ??
-        (isAllMode ? previousPage : (refresh ? 1 : previousPage + 1));
-    final shouldAppend = !isAllMode && page > 1;
+    final page = targetPage ?? (refresh ? 1 : previousPage + 1);
+    final shouldAppend =
+        append || (targetPage == null && !refresh && page > 1);
 
     _log.captureOutput(
-        '[WorksProvider] Loading works - mode: $mode, page: $page, refresh: $refresh, currentPage: $previousPage, targetPage: $targetPage');
+        '[WorksProvider] Loading works - mode: $mode, page: $page, refresh: $refresh, append: $shouldAppend, keyword: "${state.searchKeyword}", currentPage: $previousPage, targetPage: $targetPage');
 
     _updateModeState(
       mode,
       (snapshot) => snapshot.copyWith(
         isLoading: true,
-        isRefreshing: !append,
-        isLoadingMore: append,
+        isRefreshing: !shouldAppend,
+        isLoadingMore: shouldAppend,
         error: null,
         loadMoreError: null,
       ),
@@ -313,6 +317,15 @@ class WorksNotifier extends StateNotifier<WorksState> {
           recommenderUuid: recommenderUuid,
           page: page,
           pageSize: pageSize,
+          subtitle: serverSubtitleParam,
+        );
+      } else if (state.searchKeyword.trim().isNotEmpty) {
+        response = await _apiService.searchWorks(
+          keyword: state.searchKeyword.trim(),
+          page: page,
+          pageSize: pageSize,
+          order: sortOption.value,
+          sort: sortOption == SortOrder.nsfw ? 'asc' : sortDirection.value,
           subtitle: serverSubtitleParam,
         );
       } else {
@@ -362,7 +375,11 @@ class WorksNotifier extends StateNotifier<WorksState> {
             currentTotal < totalCount;
         isLastPage = !hasMore && filteredWorks.isNotEmpty;
       } else {
-        hasMore = (currentPage * pageSize) < totalCount;
+        final addedNewItems = !shouldAppend ||
+            newRawWorks.length > latestModeState.rawWorks.length;
+        hasMore = works.isNotEmpty &&
+            addedNewItems &&
+            (currentPage * pageSize) < totalCount;
         isLastPage = !hasMore && filteredWorks.isNotEmpty;
       }
 
@@ -396,8 +413,8 @@ class WorksNotifier extends StateNotifier<WorksState> {
           isLoading: false,
           isRefreshing: false,
           isLoadingMore: false,
-          error: append ? null : message,
-          loadMoreError: append ? message : null,
+          error: shouldAppend ? null : message,
+          loadMoreError: shouldAppend ? message : null,
         ),
       );
     } finally {
@@ -459,6 +476,33 @@ class WorksNotifier extends StateNotifier<WorksState> {
       state = state.copyWith(sortDirection: direction);
       refresh(resetPage: true);
     }
+  }
+
+  void setSort(SortOrder option, SortDirection direction) {
+    if (state.sortOption == option && state.sortDirection == direction) return;
+    state = state.copyWith(sortOption: option, sortDirection: direction);
+    refresh(resetPage: true);
+  }
+
+  void setSearchKeyword(String keyword) {
+    final normalized = keyword.trim();
+    final nextMode =
+        normalized.isNotEmpty ? DisplayMode.all : state.displayMode;
+    if (state.searchKeyword == normalized && state.displayMode == nextMode) {
+      return;
+    }
+    state = state.copyWith(
+      searchKeyword: normalized,
+      displayMode: nextMode,
+    );
+    loadWorks(targetPage: 1, supersede: true);
+  }
+
+  void setSubtitleFilter(int filter) {
+    final normalized = SubtitleFilterMode.fromValue(filter).value;
+    if (state.subtitleFilter == normalized) return;
+    state = state.copyWith(subtitleFilter: normalized);
+    loadWorks(targetPage: 1, supersede: true);
   }
 
   void toggleSortDirection() {

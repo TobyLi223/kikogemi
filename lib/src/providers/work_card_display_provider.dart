@@ -61,6 +61,7 @@ class WorkCardDisplaySettings {
   final bool showAgeRating;
   final WorkCardSize cardSize;
   final WorkCardFontScale fontScale;
+  final int customColumnsPerRow; // 0 = 自动（跟随卡片尺寸与屏幕宽度）
 
   const WorkCardDisplaySettings({
     this.showRating = true,
@@ -73,6 +74,7 @@ class WorkCardDisplaySettings {
     this.showAgeRating = false,
     this.cardSize = WorkCardSize.normal,
     this.fontScale = WorkCardFontScale.normal,
+    this.customColumnsPerRow = 0,
   });
 
   WorkCardDisplaySettings copyWith({
@@ -86,6 +88,7 @@ class WorkCardDisplaySettings {
     bool? showAgeRating,
     WorkCardSize? cardSize,
     WorkCardFontScale? fontScale,
+    int? customColumnsPerRow,
   }) {
     return WorkCardDisplaySettings(
       showRating: showRating ?? this.showRating,
@@ -98,6 +101,7 @@ class WorkCardDisplaySettings {
       showAgeRating: showAgeRating ?? this.showAgeRating,
       cardSize: cardSize ?? this.cardSize,
       fontScale: fontScale ?? this.fontScale,
+      customColumnsPerRow: customColumnsPerRow ?? this.customColumnsPerRow,
     );
   }
 
@@ -105,6 +109,9 @@ class WorkCardDisplaySettings {
     int crossAxisCount, {
     int minCrossAxisCount = 1,
   }) {
+    if (customColumnsPerRow > 0) {
+      return customColumnsPerRow.clamp(1, 6).toInt();
+    }
     return cardSize.applyToCrossAxisCount(
       crossAxisCount,
       minCrossAxisCount: minCrossAxisCount,
@@ -129,6 +136,8 @@ class WorkCardDisplayNotifier extends StateNotifier<WorkCardDisplaySettings> {
   static const String keyAgeRating = '${_keyPrefix}age_rating';
   static const String keyCardSize = '${_keyPrefix}card_size';
   static const String keyFontScale = '${_keyPrefix}font_scale';
+  static const String keyCustomColumnsPerRow =
+      '${_keyPrefix}custom_columns_per_row';
 
   final Set<String> _dirtyKeys = {};
 
@@ -152,6 +161,8 @@ class WorkCardDisplayNotifier extends StateNotifier<WorkCardDisplaySettings> {
         showAgeRating: prefs.getBool(keyAgeRating) ?? false,
         cardSize: WorkCardSize.fromValue(prefs.getString(keyCardSize)),
         fontScale: WorkCardFontScale.fromValue(prefs.getString(keyFontScale)),
+        customColumnsPerRow:
+            (prefs.getInt(keyCustomColumnsPerRow) ?? 0).clamp(0, 6).toInt(),
       );
 
       if (_dirtyKeys.isEmpty) {
@@ -174,6 +185,9 @@ class WorkCardDisplayNotifier extends StateNotifier<WorkCardDisplaySettings> {
             _dirtyKeys.contains(keyAgeRating) ? state.showAgeRating : null,
         cardSize: _dirtyKeys.contains(keyCardSize) ? state.cardSize : null,
         fontScale: _dirtyKeys.contains(keyFontScale) ? state.fontScale : null,
+        customColumnsPerRow: _dirtyKeys.contains(keyCustomColumnsPerRow)
+            ? state.customColumnsPerRow
+            : null,
       );
       _dirtyKeys.clear();
     } catch (e) {
@@ -260,6 +274,15 @@ class WorkCardDisplayNotifier extends StateNotifier<WorkCardDisplaySettings> {
     await _saveSettings();
   }
 
+  Future<void> updateCustomColumnsPerRow(int columns) async {
+    final normalized = columns.clamp(0, 6).toInt();
+    _applyLocalChange(
+      state.copyWith(customColumnsPerRow: normalized),
+      keyCustomColumnsPerRow,
+    );
+    await _saveSettings();
+  }
+
   Future<void> resetToDefault() async {
     _dirtyKeys.addAll({
       _keyRating,
@@ -272,6 +295,7 @@ class WorkCardDisplayNotifier extends StateNotifier<WorkCardDisplaySettings> {
       keyAgeRating,
       keyCardSize,
       keyFontScale,
+      keyCustomColumnsPerRow,
     });
     state = const WorkCardDisplaySettings();
     await _saveSettings();
@@ -290,6 +314,7 @@ class WorkCardDisplayNotifier extends StateNotifier<WorkCardDisplaySettings> {
       await prefs.setBool(keyAgeRating, state.showAgeRating);
       await prefs.setString(keyCardSize, state.cardSize.value);
       await prefs.setString(keyFontScale, state.fontScale.value);
+      await prefs.setInt(keyCustomColumnsPerRow, state.customColumnsPerRow);
     } catch (e) {
       // 保存失败时静默处理
     }

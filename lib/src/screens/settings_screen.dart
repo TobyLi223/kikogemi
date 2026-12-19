@@ -202,7 +202,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         SettingsNavigationTile(
           icon: Icons.tune,
           title: 'Eara / DLsite 设置',
-          subtitle: '配置 earaasmr.com 源地址、默认子源、DLsite 代理与连通性自检',
+          subtitle: '配置 earaasmr.com 源地址、免登录默认源、DLsite 代理与连通性自检',
           onTap: () {
             Navigator.of(context).push(
               MaterialPageRoute(

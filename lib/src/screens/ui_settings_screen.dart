@@ -10,9 +10,81 @@ import '../widgets/radio_option_group.dart';
 import '../widgets/settings_section.dart';
 import '../widgets/settings_option_dialog.dart';
 import '../providers/settings_provider.dart';
+import '../providers/works_provider.dart';
+import '../providers/work_card_display_provider.dart';
 
 class UiSettingsScreen extends ConsumerWidget {
   const UiSettingsScreen({super.key});
+
+  String _layoutLabel(LayoutType layoutType) {
+    return switch (layoutType) {
+      LayoutType.bigGrid => '大网格（瀑布流）',
+      LayoutType.smallGrid => '小网格',
+      LayoutType.list => '列表',
+    };
+  }
+
+  String _columnsLabel(int columns) {
+    return columns <= 0 ? '自动（跟随卡片尺寸与屏幕宽度）' : '每行 $columns 列';
+  }
+
+  void _showHomeLayoutDialog(
+    BuildContext context,
+    WidgetRef ref,
+    LayoutType currentLayout,
+  ) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => CommonOptionDialog<LayoutType>(
+        title: '首页布局模式',
+        icon: Icons.view_quilt_outlined,
+        value: currentLayout,
+        options: [
+          for (final layout in const [
+            LayoutType.bigGrid,
+            LayoutType.smallGrid,
+            LayoutType.list,
+          ])
+            RadioOption(
+              value: layout,
+              title: Text(_layoutLabel(layout)),
+            ),
+        ],
+        onChanged: (value) {
+          ref.read(worksProvider.notifier).setLayoutType(value);
+          return true;
+        },
+      ),
+    );
+  }
+
+  void _showColumnsPerRowDialog(
+    BuildContext context,
+    WidgetRef ref,
+    int currentColumns,
+  ) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => CommonOptionDialog<int>(
+        title: '网格每行显示数量',
+        icon: Icons.view_column_outlined,
+        value: currentColumns,
+        options: [
+          for (final value in const [0, 1, 2, 3, 4, 5])
+            RadioOption(
+              value: value,
+              title: Text(_columnsLabel(value)),
+            ),
+        ],
+        onChanged: (value) {
+          ref
+              .read(workCardDisplayProvider.notifier)
+              .updateCustomColumnsPerRow(value);
+          return true;
+        },
+      ),
+    );
+  }
 
   void _showPageSizeDialog(BuildContext context, WidgetRef ref, int pageSize) {
     showDialog<void>(
@@ -39,6 +111,9 @@ class UiSettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final pageSize = ref.watch(pageSizeProvider);
+    final homeLayout = ref.watch(worksProvider.select((s) => s.layoutType));
+    final columnsPerRow =
+        ref.watch(workCardDisplayProvider.select((s) => s.customColumnsPerRow));
 
     return SettingsSubpageScaffold(
       title: S.of(context).uiSettings,
@@ -113,6 +188,23 @@ class UiSettingsScreen extends ConsumerWidget {
                     ),
                   );
                 },
+              ),
+              SettingsListTile(
+                icon: Icons.view_quilt_outlined,
+                title: '首页布局模式',
+                subtitle: _layoutLabel(homeLayout),
+                trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                onTap: () => _showHomeLayoutDialog(context, ref, homeLayout),
+              ),
+              SettingsListTile(
+                icon: Icons.view_column_outlined,
+                title: '网格每行显示数量',
+                subtitle: homeLayout == LayoutType.list
+                    ? '列表模式下固定单列（网格/瀑布流生效：${_columnsLabel(columnsPerRow)}）'
+                    : _columnsLabel(columnsPerRow),
+                trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                onTap: () =>
+                    _showColumnsPerRowDialog(context, ref, columnsPerRow),
               ),
               SettingsListTile(
                 icon: Icons.format_list_numbered,

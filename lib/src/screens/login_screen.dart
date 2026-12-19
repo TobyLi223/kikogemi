@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/auth_provider.dart';
 import '../providers/home_source_provider.dart';
 import '../providers/proxy_provider.dart';
+import '../services/eara_api_service.dart';
 import '../services/kikoeru_api_service.dart';
 import '../utils/server_utils.dart';
 import '../utils/snackbar_util.dart';
@@ -257,7 +258,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _enterEaraGuestMode() async {
-    await ref.read(homeSourceProvider.notifier).setSource(HomeFeedSource.eara);
+    final defaultSub = ref.read(earaDefaultSubSourceProvider);
+    final initialHome = defaultSub == EaraSearchSource.asmrOne
+        ? HomeFeedSource.kikoeru
+        : HomeFeedSource.eara;
+    await ref.read(homeSourceProvider.notifier).setSource(initialHome);
     ref.read(authProvider.notifier).enterEaraGuestMode();
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(

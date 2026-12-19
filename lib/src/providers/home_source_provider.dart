@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../services/eara_api_service.dart';
 import '../services/storage_service.dart';
 
-/// 首页内容源。
+/// 首页内容源（asmr.one 即 Kikoeru 在线服务，与自建 Kikoeru 归为同一源）。
+/// - [kikoeru]：Kikoeru / asmr.one；已配置服务器时直连，未登录时自动走 Eara asmr-one 通道。
+/// - [eara]：Eara（经 earaasmr.com `/api/jp-asmr` 通道访问）。
 enum HomeFeedSource {
   kikoeru('kikoeru', 'Kikoeru'),
   eara('eara', 'Eara');
