@@ -59,6 +59,7 @@ class EaraWorkItem {
     this.rateCount,
     this.dlCount,
     this.price,
+    this.reviewCount,
   });
 
   final int workId;
@@ -76,6 +77,7 @@ class EaraWorkItem {
   final int? rateCount;
   final int? dlCount;
   final int? price;
+  final int? reviewCount;
 
   String get displayId {
     if (sourceId.trim().isNotEmpty) return sourceId.trim();
@@ -109,6 +111,7 @@ class EaraWorkItem {
       rateCount: (json['rateCount'] as num?)?.toInt(),
       dlCount: (json['dlCount'] as num?)?.toInt(),
       price: (json['price'] as num?)?.toInt(),
+      reviewCount: (json['reviewCount'] as num?)?.toInt(),
     );
   }
 }
@@ -147,12 +150,20 @@ class EaraTrackNode {
   final double? duration;
   final List<EaraTrackNode> children;
 
-  bool get isFolder => type.toLowerCase() == 'folder' || children.isNotEmpty;
+  bool get isFolder {
+    final lowerType = type.toLowerCase();
+    return lowerType == 'folder' ||
+        lowerType == 'directory' ||
+        children.isNotEmpty;
+  }
 
+  /// 对齐 EaraAsmrPlayer `AsmrOneTrackNodeResponse.playbackUrl` 规则。
   String get playableUrl {
     final stream = (mediaStreamUrl ?? '').trim();
-    if (stream.isNotEmpty) return stream;
-    return (mediaDownloadUrl ?? '').trim();
+    if (stream.contains('#eara-chapter=')) return stream;
+    final download = (mediaDownloadUrl ?? '').trim();
+    if (download.isNotEmpty) return download;
+    return stream;
   }
 
   bool get isHlsStream {
@@ -162,17 +173,22 @@ class EaraTrackNode {
 
   bool get isAudioLike {
     final lower = title.toLowerCase();
+    final lowerType = type.toLowerCase();
     final url = playableUrl.toLowerCase();
     if (url.isEmpty) return false;
     if (isHlsStream) return true;
     const audioExts = ['.mp3', '.m4a', '.flac', '.wav', '.opus', '.ogg', '.aac', '.wma', '.mka'];
     if (audioExts.any(lower.endsWith)) return true;
-    if (type.toLowerCase() == 'audio') return true;
+    if (lowerType == 'audio' ||
+        lowerType.startsWith('audio/') ||
+        lowerType.contains('mpegurl')) {
+      return true;
+    }
     const nonAudioExts = [
       '.lrc', '.vtt', '.srt', '.ass', '.ssa', '.txt', '.pdf',
       '.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.zip', '.rar', '.7z',
     ];
-    final cleanPath = url.split('?').first;
+    final cleanPath = url.split('#').first.split('?').first;
     if (nonAudioExts.any(lower.endsWith) || nonAudioExts.any(cleanPath.endsWith)) {
       return false;
     }
@@ -180,8 +196,18 @@ class EaraTrackNode {
   }
 
   factory EaraTrackNode.fromJson(Map<String, dynamic> json) {
-    final rawChildren = json['children'];
-    final children = rawChildren is List
+    List<dynamic>? rawChildren;
+    for (final key in const ['children', 'child', 'items', 'tracks']) {
+      final candidate = json[key];
+      if (candidate is List) {
+        if (candidate.isNotEmpty) {
+          rawChildren = candidate;
+          break;
+        }
+        rawChildren ??= candidate;
+      }
+    }
+    final children = rawChildren != null
         ? rawChildren
             .whereType<Map>()
             .map((e) => EaraTrackNode.fromJson(Map<String, dynamic>.from(e)))
@@ -198,28 +224,35 @@ class EaraTrackNode {
       return null;
     }
 
+    final rawDuration = json['duration'];
+    final parsedDuration = rawDuration is num
+        ? rawDuration.toDouble()
+        : double.tryParse(rawDuration?.toString() ?? '');
+
     return EaraTrackNode(
-      type: (json['type'] ?? '').toString(),
-      title: (json['title'] ?? json['name'] ?? json['filename'] ?? '').toString().trim(),
+      type: pickString(const ['type', 'fileType', 'mimeType']) ?? '',
+      title: pickString(const ['title', 'name', 'fileName', 'filename']) ?? '',
       hash: json['hash']?.toString(),
-      mediaStreamUrl: pickString([
-        'mediaStreamUrl',
-        'media_stream_url',
+      mediaStreamUrl: pickString(const [
         'streamUrl',
+        'mediaStreamUrl',
         'stream_url',
+        'media_stream_url',
         'audioUrl',
         'audio_url',
-        'url',
         'src',
         'file',
       ]),
-      mediaDownloadUrl: pickString([
+      mediaDownloadUrl: pickString(const [
         'mediaDownloadUrl',
         'media_download_url',
+        'mediaUrl',
+        'media_url',
         'downloadUrl',
         'download_url',
+        'url',
       ]),
-      duration: (json['duration'] as num?)?.toDouble(),
+      duration: parsedDuration,
       children: children,
     );
   }
@@ -235,11 +268,12 @@ class EaraTrackNode {
       return result;
     }
     if (isAudioLike && playableUrl.isNotEmpty) {
+      final dl = (mediaDownloadUrl ?? '').trim();
       result.add(EaraFlatTrack(
         title: title.isEmpty ? 'Track' : title,
         folder: prefix,
         url: playableUrl,
-        downloadUrl: (mediaDownloadUrl ?? '').trim(),
+        downloadUrl: dl.isNotEmpty ? dl : playableUrl,
         hash: hash,
         durationSeconds: duration,
         isHls: isHlsStream,
@@ -419,7 +453,7 @@ class EaraApiService {
         '${source.label} 搜索失败: HTTP ${response.statusCode}$snippet',
       );
     }
-    final data = response.data;
+    final data = _tryDecodeJson(response.data);
     if (data is! Map) {
       throw Exception('${source.label} 返回格式异常');
     }
@@ -459,6 +493,7 @@ class EaraApiService {
         rj: normalized,
         pageUrl: '',
         tree: const [],
+        debugSummary: 'HTTP 404: tracks_not_found',
       );
     }
 
@@ -468,27 +503,39 @@ class EaraApiService {
         '${source.label} 获取音轨失败: HTTP ${response.statusCode}$snippet',
       );
     }
-    final data = response.data;
-    if (data is! Map) {
+    final data = _tryDecodeJson(response.data);
+    final List<dynamic>? rawTree;
+    String pageUrl = '';
+    String topKeys;
+    if (data is List) {
+      rawTree = data;
+      topKeys = '<List>';
+    } else if (data is Map) {
+      final candidate = data['trackTree'] ?? data['tracks'];
+      rawTree = candidate is List ? candidate : null;
+      pageUrl = (data['pageUrl'] ?? '').toString().trim();
+      topKeys = data.keys.join(', ');
+    } else {
       throw Exception('${source.label} 音轨响应格式异常');
     }
-
-    final rawTree = data['trackTree'] ?? data['tracks'];
-    if (rawTree is! List) {
-      throw Exception('${source.label} 音轨数据缺少 trackTree 列表');
+    if (rawTree == null) {
+      throw Exception('${source.label} 音轨数据缺少 trackTree 列表 (keys: $topKeys)');
     }
     final tree = rawTree
         .whereType<Map>()
         .map((e) => EaraTrackNode.fromJson(Map<String, dynamic>.from(e)))
         .toList();
 
-    final summary = tree.isEmpty
-        ? 'trackTree 为空 (keys: ${data.keys.join(', ')})'
-        : '根节点数: ${tree.length}, 首个节点 keys: ${(rawTree.first is Map ? (rawTree.first as Map).keys.join(', ') : rawTree.first.runtimeType)}';
+    final summary = _buildTracksDebugSummary(
+      statusCode: response.statusCode ?? 0,
+      topKeys: topKeys,
+      rawTree: rawTree,
+      tree: tree,
+    );
 
     return EaraTracksResult(
       rj: normalized,
-      pageUrl: (data['pageUrl'] ?? '').toString().trim(),
+      pageUrl: pageUrl,
       tree: tree,
       debugSummary: summary,
     );
@@ -525,6 +572,48 @@ class EaraApiService {
       sw.stop();
       return '${source.label}：不可达（${sw.elapsedMilliseconds}ms）：$e';
     }
+  }
+
+  static dynamic _tryDecodeJson(dynamic raw) {
+    if (raw is! String) return raw;
+    try {
+      return jsonDecode(raw);
+    } catch (_) {
+      return raw;
+    }
+  }
+
+  static String _buildTracksDebugSummary({
+    required int statusCode,
+    required String topKeys,
+    required List<dynamic> rawTree,
+    required List<EaraTrackNode> tree,
+  }) {
+    if (tree.isEmpty) {
+      return 'trackTree 为空 (HTTP $statusCode, keys: $topKeys)';
+    }
+    final flatCount = tree.expand((node) => node.flatten()).length;
+    final firstNode = rawTree.first;
+    final firstKeys = firstNode is Map
+        ? firstNode.keys.join(', ')
+        : firstNode.runtimeType.toString();
+    final firstParsed = tree.first;
+    String childHint = '';
+    if (firstParsed.children.isNotEmpty) {
+      final c = firstParsed.children.first;
+      childHint =
+          ' | 首子节点: type="${c.type}", title="${c.title}", '
+          'hasStream=${(c.mediaStreamUrl ?? '').isNotEmpty}, '
+          'hasDownload=${(c.mediaDownloadUrl ?? '').isNotEmpty}, '
+          'children=${c.children.length}';
+    } else {
+      childHint =
+          ' | 首节点: type="${firstParsed.type}", title="${firstParsed.title}", '
+          'hasStream=${(firstParsed.mediaStreamUrl ?? '').isNotEmpty}, '
+          'hasDownload=${(firstParsed.mediaDownloadUrl ?? '').isNotEmpty}';
+    }
+    return 'HTTP $statusCode, 根节点=${tree.length}, 可播放=$flatCount, '
+        'keys=[$firstKeys]$childHint';
   }
 
   static String _formatErrorBody(dynamic data) {

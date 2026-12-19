@@ -23,6 +23,14 @@ class EnhancedWorkCard extends ConsumerStatefulWidget {
   final VoidCallback? onTap;
   final int crossAxisCount;
   final bool? isListLayout;
+  final String? coverUrlOverride;
+  final Map<String, String>? coverHeadersOverride;
+  final String? coverCacheKeyOverride;
+  final String? heroTagOverride;
+  final bool disableLongPress;
+  final bool checkLocalSubtitle;
+  final ValueChanged<Va>? onVaTap;
+  final ValueChanged<Tag>? onTagTap;
 
   const EnhancedWorkCard({
     super.key,
@@ -30,6 +38,14 @@ class EnhancedWorkCard extends ConsumerStatefulWidget {
     this.onTap,
     this.crossAxisCount = 2,
     this.isListLayout,
+    this.coverUrlOverride,
+    this.coverHeadersOverride,
+    this.coverCacheKeyOverride,
+    this.heroTagOverride,
+    this.disableLongPress = false,
+    this.checkLocalSubtitle = true,
+    this.onVaTap,
+    this.onTagTap,
   });
 
   @override
@@ -108,22 +124,25 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
       ),
     );
     final displaySettings = ref.watch(workCardDisplayProvider);
-    final hasLocalSubtitle = ref.watch(
-      subtitleLibraryProvider.select((ids) => ids.contains(widget.work.id)),
-    );
+    final hasLocalSubtitle = widget.checkLocalSubtitle &&
+        ref.watch(
+          subtitleLibraryProvider
+              .select((ids) => ids.contains(widget.work.id)),
+        );
     final coverCacheWidth = resolveWorkCoverCacheWidth(
       context,
       crossAxisCount: widget.crossAxisCount,
       isListCard: _isListLayout,
     );
-    final initialCoverImageProvider = auth.host.isEmpty
-        ? null
-        : createWorkCoverImageProvider(
-            work: widget.work,
-            host: auth.host,
-            token: auth.token,
-            cacheWidth: coverCacheWidth,
-          );
+    final initialCoverImageProvider =
+        widget.onTap != null || auth.host.isEmpty
+            ? null
+            : createWorkCoverImageProvider(
+                work: widget.work,
+                host: auth.host,
+                token: auth.token,
+                cacheWidth: coverCacheWidth,
+              );
 
     final cardOnTap = widget.onTap ??
         () {
@@ -203,7 +222,7 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
       elevation: 8,
       child: InkWell(
         onTap: cardOnTap,
-        onLongPress: _onLongPress,
+        onLongPress: widget.disableLongPress ? null : _onLongPress,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min, // 让 Column 高度自适应
@@ -301,7 +320,7 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
       elevation: 8,
       child: InkWell(
         onTap: cardOnTap,
-        onLongPress: _onLongPress,
+        onLongPress: widget.disableLongPress ? null : _onLongPress,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -477,7 +496,7 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
       elevation: 4,
       child: InkWell(
         onTap: cardOnTap,
-        onLongPress: _onLongPress,
+        onLongPress: widget.disableLongPress ? null : _onLongPress,
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(
@@ -684,28 +703,39 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
 
   Widget _buildCoverImage(BuildContext context, String host, String token) {
     // 使用缓存网络图片，减少滚动时的解码与网络开销，提升流畅度
-    if (host.isEmpty) {
+    final usesOverride = widget.coverUrlOverride != null;
+    final overrideUrl = widget.coverUrlOverride?.trim() ?? '';
+    if (usesOverride ? overrideUrl.isEmpty : host.isEmpty) {
       return _buildPlaceholder(context);
     }
 
-    final url = widget.work.getCoverImageUrl(host, token: token);
+    final url = usesOverride
+        ? overrideUrl
+        : widget.work.getCoverImageUrl(host, token: token);
     final targetWidth = resolveWorkCoverCacheWidth(
       context,
       crossAxisCount: widget.crossAxisCount,
       isListCard: _isListLayout,
     );
 
-    final httpHeaders = StorageService.serverCookieHeaders;
+    final httpHeaders = usesOverride
+        ? ((widget.coverHeadersOverride?.isEmpty ?? true)
+            ? null
+            : widget.coverHeadersOverride)
+        : StorageService.serverCookieHeaders;
+    final cacheKey =
+        widget.coverCacheKeyOverride ?? 'work_cover_${widget.work.id}';
+    final heroTag = widget.heroTagOverride ?? 'work_cover_${widget.work.id}';
 
     return Hero(
-      tag: 'work_cover_${widget.work.id}',
+      tag: heroTag,
       child: PrivacyBlurCover(
         borderRadius: BorderRadius.circular(4),
         child: RepaintBoundary(
           child: CachedNetworkImage(
             imageUrl: url,
             httpHeaders: httpHeaders,
-            cacheKey: 'work_cover_${widget.work.id}',
+            cacheKey: cacheKey,
             memCacheWidth: targetWidth, // 降低解码分辨率，减少 GPU / CPU 压力
             width: double.infinity,
             height: double.infinity,
@@ -824,6 +854,7 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
             borderRadius: 6,
             fontWeight: FontWeight.w500,
+            onTap: widget.onTagTap == null ? null : () => widget.onTagTap!(tag),
           );
         }).toList(),
       ),
@@ -848,6 +879,7 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
             borderRadius: 6,
             fontWeight: FontWeight.w500,
+            onTap: widget.onVaTap == null ? null : () => widget.onVaTap!(va),
           );
         }).toList(),
       ),
@@ -865,6 +897,7 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           borderRadius: 12,
           fontWeight: FontWeight.w500,
+          onTap: widget.onTagTap == null ? null : () => widget.onTagTap!(tag),
         );
       }).toList(),
     );
@@ -882,6 +915,7 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           borderRadius: 12,
           fontWeight: FontWeight.w500,
+          onTap: widget.onVaTap == null ? null : () => widget.onVaTap!(va),
         );
       }).toList(),
     );

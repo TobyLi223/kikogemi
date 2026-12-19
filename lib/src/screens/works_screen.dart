@@ -277,7 +277,10 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                         )
                       : _buildKikoeruLoginPrompt(context, earaContentTopPadding),
                   _earaVisited
-                      ? EaraFeedView(topPadding: earaContentTopPadding)
+                      ? EaraFeedView(
+                          topPadding: toolbarTop,
+                          trailingTopBarInset: 46,
+                        )
                       : const SizedBox.shrink(),
                 ],
               ),
@@ -313,6 +316,10 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                   padding: const EdgeInsets.all(2),
                   child: IconButton(
                     iconSize: 18,
+                    padding: EdgeInsets.zero,
+                    style: const ButtonStyle(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                     constraints: const BoxConstraints(
                       minWidth: 34,
                       minHeight: 34,

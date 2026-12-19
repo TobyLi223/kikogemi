@@ -1,24 +1,31 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/audio_track.dart';
+import '../models/work.dart';
 import '../providers/audio_provider.dart';
 import '../providers/home_source_provider.dart';
 import '../services/dlsite_service.dart';
 import '../services/eara_api_service.dart';
+import '../utils/responsive_grid_helper.dart';
+import '../utils/scroll_optimization.dart';
 import '../utils/snackbar_util.dart';
 import '../widgets/dlsite_review_section.dart';
+import '../widgets/enhanced_work_card.dart';
+import '../widgets/floating_feed_toolbar.dart';
 import '../widgets/liquid_glass_layout.dart';
+import '../widgets/virtualized_sliver_collection.dart';
 
 /// Eara（earaasmr.com）聚合源可嵌入浏览视图（用于首页双源切换）。
 class EaraFeedView extends ConsumerStatefulWidget {
   const EaraFeedView({
     super.key,
     this.topPadding = 0,
+    this.trailingTopBarInset = 0,
   });
 
   final double topPadding;
+  final double trailingTopBarInset;
 
   @override
   ConsumerState<EaraFeedView> createState() => _EaraFeedViewState();
@@ -34,6 +41,8 @@ class _EaraFeedViewState extends ConsumerState<EaraFeedView> {
 
   List<EaraWorkItem> _items = const [];
   int _total = 0;
+  int _rawOffset = 0;
+  bool _hasMore = false;
   bool _loading = false;
   bool _loadingMore = false;
   String? _error;
@@ -45,7 +54,6 @@ class _EaraFeedViewState extends ConsumerState<EaraFeedView> {
   void initState() {
     super.initState();
     _source = ref.read(earaDefaultSubSourceProvider);
-    _scrollController.addListener(_onScroll);
     _search(reset: true);
   }
 
@@ -56,29 +64,70 @@ class _EaraFeedViewState extends ConsumerState<EaraFeedView> {
     super.dispose();
   }
 
-  void _onScroll() {
-    if (_loading || _loadingMore) return;
-    if (_items.length >= _total) return;
-    if (_scrollController.position.pixels >=
-        _scrollController.position.maxScrollExtent - 240) {
-      _search(reset: false);
-    }
+  String _itemKey(EaraWorkItem item) =>
+      '${_source.apiPath}:${item.source}:${item.displayId}:${item.workId}';
+
+  Work _toWork(EaraWorkItem item) {
+    final displayId = item.displayId;
+    final syntheticId =
+        item.workId > 0 ? item.workId : displayId.hashCode.abs();
+    return Work(
+      id: syntheticId,
+      title: item.title.isEmpty ? displayId : item.title,
+      name: item.circle.isEmpty ? null : item.circle,
+      sourceId: displayId,
+      sourceUrl: item.pageUrl.isEmpty ? null : item.pageUrl,
+      release: item.releaseDate.isEmpty ? null : item.releaseDate,
+      price: item.price,
+      dlCount: item.dlCount,
+      rateAverage: item.rateAverage,
+      rateCount: item.rateCount,
+      reviewCount: item.reviewCount,
+      vas: item.cvs
+          .map((name) => Va(id: 'eara_va_$name', name: name))
+          .toList(),
+      tags: item.tags
+          .asMap()
+          .entries
+          .map((e) => Tag(id: -(e.key + 1), name: e.value))
+          .toList(),
+      hasSubtitle:
+          _hasSubtitle && _source == EaraSearchSource.asmrOne ? true : null,
+    );
+  }
+
+  void _searchByKeyword(String keyword) {
+    final trimmed = keyword.trim();
+    if (trimmed.isEmpty) return;
+    _searchController.text = trimmed;
+    _searchController.selection = TextSelection.collapsed(
+      offset: trimmed.length,
+    );
+    _search(reset: true);
   }
 
   Future<void> _search({required bool reset}) async {
-    if (!reset && (_loading || _loadingMore)) return;
+    if (!reset && (_loading || _loadingMore || !_hasMore)) return;
     final seq = ++_searchSeq;
-    final offset = reset ? 0 : _items.length;
+    final offset = reset ? 0 : _rawOffset;
 
     if (reset) {
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
       setState(() {
         _loading = true;
         _loadingMore = false;
         _error = null;
+        _items = const [];
+        _total = 0;
+        _rawOffset = 0;
+        _hasMore = false;
       });
     } else {
       setState(() {
         _loadingMore = true;
+        _error = null;
       });
     }
 
@@ -92,9 +141,19 @@ class _EaraFeedViewState extends ConsumerState<EaraFeedView> {
         allAges: _allAges,
       );
       if (!mounted || seq != _searchSeq) return;
+      final merged = reset ? <EaraWorkItem>[] : List<EaraWorkItem>.of(_items);
+      final seen = merged.map(_itemKey).toSet();
+      for (final item in res.items) {
+        if (seen.add(_itemKey(item))) {
+          merged.add(item);
+        }
+      }
+      final nextOffset = offset + res.items.length;
       setState(() {
-        _items = reset ? res.items : [..._items, ...res.items];
+        _items = merged;
         _total = res.total;
+        _rawOffset = nextOffset;
+        _hasMore = res.items.isNotEmpty && nextOffset < res.total;
         _error = null;
       });
     } catch (e) {
@@ -148,149 +207,257 @@ class _EaraFeedViewState extends ConsumerState<EaraFeedView> {
     });
 
     final colorScheme = Theme.of(context).colorScheme;
-    final dockExtent = LiquidGlassDockScope.extentOf(context);
-    final bottomPadding = 16 + dockExtent;
+    final horizontalPadding = FloatingToolbarLayout.horizontalPadding(context);
+    const chipDensity = VisualDensity(horizontal: -2, vertical: -4);
+    const chipTextStyle = TextStyle(fontSize: 12);
+    const chipPadding = EdgeInsets.symmetric(horizontal: 6, vertical: 0);
 
     return Column(
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(12, widget.topPadding + 4, 12, 6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SegmentedButton<EaraSearchSource>(
-                segments: const [
-                  ButtonSegment(
-                    value: EaraSearchSource.japaneseAsmr,
-                    label: Text('Japanese ASMR'),
-                  ),
-                  ButtonSegment(
-                    value: EaraSearchSource.asmrOne,
-                    label: Text('asmr.one'),
-                  ),
-                ],
-                selected: {_source},
-                onSelectionChanged: (selection) {
-                  final next = selection.first;
-                  setState(() {
-                    _source = next;
-                  });
-                  _search(reset: true);
-                },
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _searchController,
-                textInputAction: TextInputAction.search,
-                onSubmitted: (_) => _search(reset: true),
-                decoration: InputDecoration(
-                  hintText: '搜索关键词 / RJ 号 / 声优 / 社团',
-                  prefixIcon: const Icon(Icons.search),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.arrow_forward),
-                    onPressed: () => _search(reset: true),
-                  ),
-                  isDense: true,
-                  border: const OutlineInputBorder(),
+          padding: EdgeInsets.fromLTRB(
+            horizontalPadding,
+            widget.topPadding,
+            horizontalPadding + widget.trailingTopBarInset,
+            4,
+          ),
+          child: SizedBox(
+            height: 38,
+            child: TextField(
+              controller: _searchController,
+              textInputAction: TextInputAction.search,
+              onSubmitted: (_) => _search(reset: true),
+              style: const TextStyle(fontSize: 13.5),
+              decoration: InputDecoration(
+                hintText: '搜索关键词 / RJ 号 / 声优 / 社团',
+                hintStyle: const TextStyle(fontSize: 13),
+                prefixIcon: const Icon(Icons.search, size: 18),
+                prefixIconConstraints: const BoxConstraints(
+                  minWidth: 36,
+                  minHeight: 36,
+                ),
+                suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _searchController,
+                  builder: (context, value, _) {
+                    if (value.text.isEmpty) {
+                      return IconButton(
+                        icon: const Icon(Icons.arrow_forward, size: 18),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 36,
+                          minHeight: 36,
+                        ),
+                        onPressed: () => _search(reset: true),
+                      );
+                    }
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 16),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 30,
+                            minHeight: 36,
+                          ),
+                          onPressed: () {
+                            _searchController.clear();
+                            _search(reset: true);
+                          },
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.arrow_forward, size: 18),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 34,
+                            minHeight: 36,
+                          ),
+                          onPressed: () => _search(reset: true),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 0,
+                ),
+                isDense: true,
+                filled: true,
+                fillColor: colorScheme.surfaceContainerHighest.withValues(
+                  alpha: 0.55,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  borderSide: BorderSide.none,
                 ),
               ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                children: [
-                  FilterChip(
-                    label: const Text('全年龄'),
-                    selected: _allAges,
-                    onSelected: (v) {
-                      setState(() => _allAges = v);
+            ),
+          ),
+        ),
+        SizedBox(
+          height: 36,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+            children: [
+              for (final src in EaraSearchSource.values) ...[
+                Center(
+                  child: ChoiceChip(
+                    label: Text(src.label),
+                    labelStyle: chipTextStyle,
+                    labelPadding: chipPadding,
+                    visualDensity: chipDensity,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    showCheckmark: false,
+                    selected: _source == src,
+                    onSelected: (selected) {
+                      if (!selected || _source == src) return;
+                      setState(() {
+                        _source = src;
+                      });
                       _search(reset: true);
                     },
                   ),
-                  if (_source == EaraSearchSource.asmrOne)
-                    FilterChip(
-                      label: const Text('仅带字幕'),
-                      selected: _hasSubtitle,
-                      onSelected: (v) {
-                        setState(() => _hasSubtitle = v);
-                        _search(reset: true);
-                      },
-                    ),
-                  if (_total > 0)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Text(
-                        '共 $_total 条',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                      ),
-                    ),
-                ],
+                ),
+                const SizedBox(width: 6),
+              ],
+              Center(
+                child: FilterChip(
+                  label: const Text('全年龄'),
+                  labelStyle: chipTextStyle,
+                  labelPadding: chipPadding,
+                  visualDensity: chipDensity,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  showCheckmark: false,
+                  selected: _allAges,
+                  onSelected: (v) {
+                    setState(() => _allAges = v);
+                    _search(reset: true);
+                  },
+                ),
               ),
+              if (_source == EaraSearchSource.asmrOne) ...[
+                const SizedBox(width: 6),
+                Center(
+                  child: FilterChip(
+                    label: const Text('带字幕'),
+                    labelStyle: chipTextStyle,
+                    labelPadding: chipPadding,
+                    visualDensity: chipDensity,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    showCheckmark: false,
+                    selected: _hasSubtitle,
+                    onSelected: (v) {
+                      setState(() => _hasSubtitle = v);
+                      _search(reset: true);
+                    },
+                  ),
+                ),
+              ],
+              if (!_loading && _total > 0) ...[
+                const SizedBox(width: 8),
+                Center(
+                  child: Text(
+                    '共 $_total 条',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                          fontSize: 11.5,
+                        ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
         const Divider(height: 1),
         Expanded(
-          child: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : _error != null && _items.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(24, 24, 24, bottomPadding),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            SelectableText(
-                              '加载失败：\n$_error',
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 12),
-                            FilledButton.icon(
-                              onPressed: () => _search(reset: true),
-                              icon: const Icon(Icons.refresh),
-                              label: const Text('重试'),
-                            ),
-                          ],
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final mediaSize = MediaQuery.sizeOf(context);
+              final availableWidth = constraints.hasBoundedWidth
+                  ? constraints.maxWidth.clamp(0.0, mediaSize.width).toDouble()
+                  : mediaSize.width;
+              final availableHeight = constraints.hasBoundedHeight
+                  ? constraints.maxHeight
+                      .clamp(0.0, mediaSize.height)
+                      .toDouble()
+                  : mediaSize.height;
+              final isLandscape = availableWidth > availableHeight;
+              final spacing = isLandscape ? 24.0 : 8.0;
+              final crossAxisCount =
+                  ResponsiveGridHelper.getBigGridCrossAxisCount(
+                context,
+                availableWidth: availableWidth,
+                availableHeight: availableHeight,
+                horizontalPadding: spacing,
+                crossAxisSpacing: spacing,
+              );
+
+              return VirtualizedSliverCollection<EaraWorkItem>(
+                controller: _scrollController,
+                physics: ScrollOptimization.physics,
+                items: _items,
+                itemId: _itemKey,
+                layout: VirtualizedCollectionLayout.masonry,
+                masonryCrossAxisCount: crossAxisCount,
+                masonryCrossAxisSpacing: spacing,
+                masonryMainAxisSpacing: spacing,
+                padding: EdgeInsets.all(spacing),
+                isInitialLoading: _loading && _items.isEmpty,
+                isLoadingMore: _loadingMore,
+                hasMore: _hasMore,
+                error: _items.isEmpty ? _error : null,
+                loadMoreError: _items.isNotEmpty ? _error : null,
+                onRefresh: () => _search(reset: true),
+                onLoadMore: _hasMore ? () => _search(reset: false) : null,
+                onRetry: () => _search(reset: _items.isEmpty),
+                loadingBuilder: (_) =>
+                    const Center(child: CircularProgressIndicator()),
+                errorBuilder: (_, error, retry) => Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SelectableText(
+                          '加载失败：\n$error',
+                          textAlign: TextAlign.center,
                         ),
-                      ),
-                    )
-                  : _items.isEmpty
-                      ? RefreshIndicator(
-                          onRefresh: () => _search(reset: true),
-                          child: ListView(
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            padding: EdgeInsets.only(bottom: bottomPadding),
-                            children: const [
-                              SizedBox(height: 96),
-                              Center(child: Text('未找到匹配作品')),
-                            ],
-                          ),
-                        )
-                      : RefreshIndicator(
-                          onRefresh: () => _search(reset: true),
-                          child: ListView.builder(
-                            controller: _scrollController,
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            padding: EdgeInsets.only(bottom: bottomPadding),
-                            itemCount: _items.length + (_loadingMore ? 1 : 0),
-                            itemBuilder: (context, index) {
-                              if (index >= _items.length) {
-                                return const Padding(
-                                  padding: EdgeInsets.all(16),
-                                  child: Center(
-                                    child: CircularProgressIndicator(),
-                                  ),
-                                );
-                              }
-                              final item = _items[index];
-                              return _EaraWorkListTile(
-                                item: item,
-                                onTap: () => _openWorkTracks(item),
-                              );
-                            },
-                          ),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: retry,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('重试'),
                         ),
+                      ],
+                    ),
+                  ),
+                ),
+                emptyBuilder: (_) => const Center(child: Text('未找到匹配作品')),
+                itemBuilder: (context, item, index) {
+                  final key = _itemKey(item);
+                  final cover = item.mainCoverUrl;
+                  return EnhancedWorkCard(
+                    key: ValueKey(key),
+                    work: _toWork(item),
+                    crossAxisCount: crossAxisCount,
+                    isListLayout: false,
+                    coverUrlOverride: cover,
+                    coverHeadersOverride:
+                        JapaneseAsmrAntiHotlink.headersForUrl(cover),
+                    coverCacheKeyOverride: 'eara_cover_$key',
+                    heroTagOverride: 'eara_hero_$key',
+                    disableLongPress: true,
+                    checkLocalSubtitle: false,
+                    onTap: () => _openWorkTracks(item),
+                    onVaTap: (va) => _searchByKeyword(va.name),
+                    onTagTap: (tag) => _searchByKeyword(tag.name),
+                  );
+                },
+              );
+            },
+          ),
         ),
       ],
     );
@@ -496,64 +663,6 @@ class _EaraSettingsScreenState extends ConsumerState<EaraSettingsScreen> {
                 ],
               ],
             ),
-    );
-  }
-}
-
-class _EaraWorkListTile extends StatelessWidget {
-  const _EaraWorkListTile({
-    required this.item,
-    required this.onTap,
-  });
-
-  final EaraWorkItem item;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final cover = item.mainCoverUrl;
-    final headers = JapaneseAsmrAntiHotlink.headersForUrl(cover);
-    final subtitleParts = <String>[
-      if (item.displayId.isNotEmpty) item.displayId,
-      if (item.circle.isNotEmpty) item.circle,
-      if (item.cvs.isNotEmpty) item.cvs.join(' / '),
-      if (item.releaseDate.isNotEmpty) item.releaseDate,
-    ];
-
-    return ListTile(
-      onTap: onTap,
-      leading: ClipRRect(
-        borderRadius: BorderRadius.circular(6),
-        child: SizedBox(
-          width: 64,
-          height: 48,
-          child: cover.isEmpty
-              ? const ColoredBox(
-                  color: Colors.black12,
-                  child: Icon(Icons.audiotrack),
-                )
-              : CachedNetworkImage(
-                  imageUrl: cover,
-                  httpHeaders: headers.isEmpty ? null : headers,
-                  fit: BoxFit.cover,
-                  errorWidget: (_, __, ___) => const ColoredBox(
-                    color: Colors.black12,
-                    child: Icon(Icons.broken_image_outlined),
-                  ),
-                ),
-        ),
-      ),
-      title: Text(
-        item.title.isEmpty ? item.displayId : item.title,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
-      subtitle: Text(
-        subtitleParts.join(' · '),
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
-      trailing: const Icon(Icons.chevron_right),
     );
   }
 }
