@@ -220,10 +220,9 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
 
     final horizontalPadding = FloatingToolbarLayout.horizontalPadding(context);
     final topPadding = MediaQuery.paddingOf(context).top;
-    final sourceBarTop = topPadding + 8;
-    final kikoeruToolbarTop = sourceBarTop + 52;
-    final kikoeruContentTopPadding = kikoeruToolbarTop + 56;
-    final earaContentTopPadding = sourceBarTop + 50;
+    final toolbarTop = topPadding + 8;
+    final kikoeruContentTopPadding = toolbarTop + 56;
+    final earaContentTopPadding = toolbarTop + 56;
     final showKikoeruToolbar =
         homeSource == HomeFeedSource.kikoeru && hasKikoeruHost;
     final systemOverlayStyle =
@@ -288,18 +287,12 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
               left: 0,
               right: 0,
               child: ProgressiveTopScrim(
-                height: showKikoeruToolbar ? topPadding + 124 : topPadding + 68,
+                height: showKikoeruToolbar ? topPadding + 72 : topPadding + 68,
               ),
-            ),
-            Positioned(
-              top: sourceBarTop,
-              left: horizontalPadding,
-              right: horizontalPadding,
-              child: _buildHomeSourceBar(context, homeSource),
             ),
             if (showKikoeruToolbar)
               Positioned(
-                top: kikoeruToolbarTop,
+                top: toolbarTop,
                 left: horizontalPadding,
                 right: horizontalPadding,
                 child: FloatingFeedToolbar(
@@ -312,95 +305,39 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                   ),
                 ),
               ),
+            if (!showKikoeruToolbar)
+              Positioned(
+                top: toolbarTop,
+                right: horizontalPadding,
+                child: FloatingToolbarSurface(
+                  padding: const EdgeInsets.all(2),
+                  child: IconButton(
+                    iconSize: 18,
+                    constraints: const BoxConstraints(
+                      minWidth: 34,
+                      minHeight: 34,
+                    ),
+                    tooltip: homeSource == HomeFeedSource.eara
+                        ? '切换回 Kikoeru'
+                        : '切换到 Eara',
+                    icon: Icon(
+                      Icons.circle,
+                      size: 10,
+                      color: homeSource == HomeFeedSource.eara
+                          ? Theme.of(context).colorScheme.primary
+                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                    onPressed: () {
+                      final next = homeSource == HomeFeedSource.eara
+                          ? HomeFeedSource.kikoeru
+                          : HomeFeedSource.eara;
+                      ref.read(homeSourceProvider.notifier).setSource(next);
+                    },
+                  ),
+                ),
+              ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildHomeSourceBar(
-    BuildContext context,
-    HomeFeedSource homeSource,
-  ) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    Widget buildTab(HomeFeedSource source, IconData icon) {
-      final selected = homeSource == source;
-      return Expanded(
-        child: InkWell(
-          borderRadius: BorderRadius.circular(20),
-          onTap: () => ref.read(homeSourceProvider.notifier).setSource(source),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            height: 36,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: BoxDecoration(
-              color: selected
-                  ? colorScheme.primaryContainer
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  icon,
-                  size: 16,
-                  color: selected
-                      ? colorScheme.onPrimaryContainer
-                      : colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    source.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.labelLarge?.copyWith(
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: selected
-                          ? colorScheme.onPrimaryContainer
-                          : colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    return FloatingToolbarSurface(
-      padding: const EdgeInsets.all(4),
-      child: Row(
-        children: [
-          buildTab(HomeFeedSource.kikoeru, Icons.library_music_outlined),
-          const SizedBox(width: 4),
-          buildTab(HomeFeedSource.eara, Icons.travel_explore),
-          const SizedBox(width: 4),
-          SizedBox(
-            width: 36,
-            height: 36,
-            child: IconButton(
-              padding: EdgeInsets.zero,
-              tooltip: 'Eara / DLsite 设置',
-              icon: Icon(
-                Icons.tune,
-                size: 18,
-                color: colorScheme.onSurfaceVariant,
-              ),
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => const EaraSettingsScreen(),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -492,6 +429,13 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
             ? S.of(context).recommendedNoSort
             : S.of(context).sort,
         onPressed: isRecommendMode ? null : () => _showSortDialog(context),
+      ),
+      FloatingFeedToolAction(
+        icon: Icons.circle,
+        tooltip: '切换到 Eara',
+        isSelected: false,
+        onPressed: () =>
+            ref.read(homeSourceProvider.notifier).setSource(HomeFeedSource.eara),
       ),
     ];
   }

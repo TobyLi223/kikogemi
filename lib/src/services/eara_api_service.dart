@@ -163,11 +163,20 @@ class EaraTrackNode {
   bool get isAudioLike {
     final lower = title.toLowerCase();
     final url = playableUrl.toLowerCase();
+    if (url.isEmpty) return false;
     if (isHlsStream) return true;
-    const exts = ['.mp3', '.m4a', '.flac', '.wav', '.opus', '.ogg', '.aac'];
-    if (exts.any(lower.endsWith)) return true;
-    if (type.toLowerCase() == 'audio' && url.isNotEmpty) return true;
-    return exts.any(url.split('?').first.endsWith);
+    const audioExts = ['.mp3', '.m4a', '.flac', '.wav', '.opus', '.ogg', '.aac', '.wma', '.mka'];
+    if (audioExts.any(lower.endsWith)) return true;
+    if (type.toLowerCase() == 'audio') return true;
+    const nonAudioExts = [
+      '.lrc', '.vtt', '.srt', '.ass', '.ssa', '.txt', '.pdf',
+      '.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.zip', '.rar', '.7z',
+    ];
+    final cleanPath = url.split('?').first;
+    if (nonAudioExts.any(lower.endsWith) || nonAudioExts.any(cleanPath.endsWith)) {
+      return false;
+    }
+    return true;
   }
 
   factory EaraTrackNode.fromJson(Map<String, dynamic> json) {
@@ -179,14 +188,37 @@ class EaraTrackNode {
             .toList()
         : const <EaraTrackNode>[];
 
+    String? pickString(List<String> keys) {
+      for (final key in keys) {
+        final v = json[key];
+        if (v != null && v.toString().trim().isNotEmpty) {
+          return v.toString().trim();
+        }
+      }
+      return null;
+    }
+
     return EaraTrackNode(
       type: (json['type'] ?? '').toString(),
-      title: (json['title'] ?? json['name'] ?? '').toString().trim(),
+      title: (json['title'] ?? json['name'] ?? json['filename'] ?? '').toString().trim(),
       hash: json['hash']?.toString(),
-      mediaStreamUrl:
-          (json['mediaStreamUrl'] ?? json['media_stream_url'])?.toString(),
-      mediaDownloadUrl:
-          (json['mediaDownloadUrl'] ?? json['media_download_url'])?.toString(),
+      mediaStreamUrl: pickString([
+        'mediaStreamUrl',
+        'media_stream_url',
+        'streamUrl',
+        'stream_url',
+        'audioUrl',
+        'audio_url',
+        'url',
+        'src',
+        'file',
+      ]),
+      mediaDownloadUrl: pickString([
+        'mediaDownloadUrl',
+        'media_download_url',
+        'downloadUrl',
+        'download_url',
+      ]),
       duration: (json['duration'] as num?)?.toDouble(),
       children: children,
     );
@@ -242,11 +274,13 @@ class EaraTracksResult {
     required this.rj,
     required this.pageUrl,
     required this.tree,
+    this.debugSummary = '',
   });
 
   final String rj;
   final String pageUrl;
   final List<EaraTrackNode> tree;
+  final String debugSummary;
 
   List<EaraFlatTrack> get flatTracks =>
       tree.expand((node) => node.flatten()).toList();
@@ -448,10 +482,15 @@ class EaraApiService {
         .map((e) => EaraTrackNode.fromJson(Map<String, dynamic>.from(e)))
         .toList();
 
+    final summary = tree.isEmpty
+        ? 'trackTree 为空 (keys: ${data.keys.join(', ')})'
+        : '根节点数: ${tree.length}, 首个节点 keys: ${(rawTree.first is Map ? (rawTree.first as Map).keys.join(', ') : rawTree.first.runtimeType)}';
+
     return EaraTracksResult(
       rj: normalized,
       pageUrl: (data['pageUrl'] ?? '').toString().trim(),
       tree: tree,
+      debugSummary: summary,
     );
   }
 

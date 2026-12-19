@@ -577,6 +577,7 @@ class _EaraWorkTracksSheet extends ConsumerStatefulWidget {
 class _EaraWorkTracksSheetState extends ConsumerState<_EaraWorkTracksSheet> {
   bool _loading = true;
   String? _error;
+  String _debugSummary = '';
   List<EaraFlatTrack> _tracks = const [];
 
   @override
@@ -589,6 +590,7 @@ class _EaraWorkTracksSheetState extends ConsumerState<_EaraWorkTracksSheet> {
     setState(() {
       _loading = true;
       _error = null;
+      _debugSummary = '';
     });
     try {
       final result = await EaraApiService.instance.getTracks(
@@ -598,6 +600,7 @@ class _EaraWorkTracksSheetState extends ConsumerState<_EaraWorkTracksSheet> {
       if (!mounted) return;
       setState(() {
         _tracks = result.flatTracks;
+        _debugSummary = result.debugSummary;
         _loading = false;
       });
     } catch (e) {
@@ -705,9 +708,21 @@ class _EaraWorkTracksSheetState extends ConsumerState<_EaraWorkTracksSheet> {
                   ),
                 )
               else if (_tracks.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Center(child: Text('未返回可播放音轨')),
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    children: [
+                      const Text('未返回可播放音轨'),
+                      if (_debugSummary.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        SelectableText(
+                          _debugSummary,
+                          style: textTheme.bodySmall,
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ],
+                  ),
                 )
               else
                 ..._tracks.asMap().entries.map((entry) {
